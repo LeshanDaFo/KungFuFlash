@@ -18,38 +18,59 @@
  * 3. This notice may not be removed or altered from any source distribution.
  */
 
-/*************************************************
-* C64 bus write callback
-*************************************************/
+/*
+ * COMAL80 with ROM/RAM banking:
+ *  Bit 0..2 = Bank (0..7)
+ *  Bit 3    = 0: ROM, 1: RAM
+ *  Bit 6    = 1: Cartridge off (CRT_PORT_NONE), 0: Cartridge on (16K)
+ *  Other bits: no meaning
+ */
+
 FORCE_INLINE void comal80_write_handler(u32 control, u32 addr, u32 data)
 {
-    /* The register is reset to $00 on reset. Bits:
-        7   Unused
-        6   GAME and EXROM line, 0 = low (only GAME line on grey cartridge)
-        5   EXROM line, 0 = low (only grey cartridge)
-        4-3 Unused
-        2   User eprom select (only black cartridge)
-        0-1 Bank select
-    */
-
+    // Register is located at IO1 ($DE00–$DEFF)
     if (!(control & C64_IO1))
     {
-        crt_ptr = crt_banks[data & 0x07];
+        const u32 bank = (data & 0x07);
+        const bool use_ram = (data & 0x08) != 0;
 
-        if (data & 0x40)
+        // Set bank pointer: ROM via crt_banks[], RAM via CRT_RAM_BANK()
+        if (use_ram)
         {
-            C64_CRT_CONTROL(STATUS_LED_OFF|CRT_PORT_NONE);
+            crt_ptr = CRT_RAM_BANK(bank);
         }
         else
         {
-            C64_CRT_CONTROL(STATUS_LED_ON|CRT_PORT_16K);
+            crt_ptr = crt_banks[bank];
         }
+
+        // Cartridge on/off (Bit 6)
+        if (data & 0x40)
+        {
+            C64_CRT_CONTROL(STATUS_LED_OFF | CRT_PORT_NONE);
+        }
+        else
+        {
+            C64_CRT_CONTROL(STATUS_LED_ON | CRT_PORT_16K);
+        }
+        return;
+    }
+
+    // Allow RAM writes in $8000–$BFFF,
+    // but only if a RAM bank is currently mapped.
+    if ( (addr >> 14) == 0x02 &&   // $8000–$BFFF
+         (((u32)crt_ptr >> 15) == ((u32)CRT_RAM_BANK(0) >> 15)) )
+    {
+        crt_ptr[addr & 0x3fff] = (u8)data;
+        return;
     }
 }
 
 static void comal80_init(void)
 {
-    C64_CRT_CONTROL(STATUS_LED_ON|CRT_PORT_16K);
+    // Cartridge active, enable 16K port
+    C64_CRT_CONTROL(STATUS_LED_ON | CRT_PORT_16K);
 }
 
+// Read handled by the generic handler that uses crt_ptr
 C64_BUS_HANDLER_READ(comal80, crt_read_handler)
